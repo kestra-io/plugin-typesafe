@@ -30,7 +30,8 @@ import static org.hamcrest.Matchers.is;
  * Executes plugin tasks through the real in-memory runner, verifying task registration,
  * flow-level YAML configuration and execution outputs.
  *
- * <p>Flows live in {@code src/test/resources/flows} and are loaded/executed through Kestra's
+ * <p>
+ * Flows live in {@code src/test/resources/flows} and are loaded/executed through Kestra's
  * {@code @LoadFlows} test utility, so the YAML is deserialized by Kestra (not merely parsed)
  * and run end-to-end. The WireMock base URL is passed as a flow input.
  */
@@ -55,8 +56,10 @@ class TypeSafeRunnerTest {
     void startServer() {
         server = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort());
         server.start();
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(RESPONSE_BODY)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(RESPONSE_BODY))
+        );
     }
 
     @AfterEach
@@ -82,6 +85,28 @@ class TypeSafeRunnerTest {
     }
 
     @Test
+    @LoadFlows("flows/typesafe-retry.yaml")
+    void inheritedOptionsRunThroughYamlAndWorkerSerialization() throws Exception {
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("configured-retry")
+                .whenScenarioStateIs("Started").willReturn(aResponse().withStatus(529)).willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("configured-retry")
+                .whenScenarioStateIs("recovered").willReturn(aResponse().withStatus(200).withBody(RESPONSE_BODY))
+        );
+        Execution execution = runnerUtils.runOne(
+            "main", "io.kestra.tests", "typesafe-retry", null,
+            (f, e) -> Map.of("baseUrl", server.baseUrl())
+        );
+        assertThat(execution.getState().getCurrent(), is(State.Type.SUCCESS));
+        assertThat(execution.getTaskRunList().size(), is(2));
+        assertThat(execution.getTaskRunList().getFirst().getOutputs().get("model"), is("jev-1.13.0"));
+        assertThat(((Number) execution.getTaskRunList().getLast().getOutputs().get("count")).longValue(), is(2L));
+        server.verify(4, postRequestedFor(urlEqualTo("/v1/systemone")));
+    }
+
+    @Test
     @LoadFlows("flows/typesafe-upstream.yaml")
     void evaluateWithUpstreamQuestions() throws Exception {
         Execution execution = runnerUtils.runOne(
@@ -91,16 +116,18 @@ class TypeSafeRunnerTest {
 
         assertThat(execution.getState().getCurrent(), is(State.Type.SUCCESS));
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withRequestBody(equalToJson("""
-                {
-                  "state": "Help! My payouts have been failing for 3 days.",
-                  "model": "jev-latest",
-                  "questions": {
-                    "is_urgent": {"type": "noul", "instructions": "Does this convey urgency?"}
-                  }
-                }
-                """)));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withRequestBody(equalToJson("""
+                    {
+                      "state": "Help! My payouts have been failing for 3 days.",
+                      "model": "jev-latest",
+                      "questions": {
+                        "is_urgent": {"type": "noul", "instructions": "Does this convey urgency?"}
+                      }
+                    }
+                    """))
+        );
 
         Map<String, Object> outputs = execution.getTaskRunList().stream()
             .filter(taskRun -> taskRun.getTaskId().equals("evaluate"))
@@ -135,8 +162,10 @@ class TypeSafeRunnerTest {
         // worker must terminate as KILLED, not FAILED. Twelve records with an 8s mock
         // delay (concurrency 2) keep the execution RUNNING long enough to kill it.
         server.resetAll();
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(RESPONSE_BODY).withFixedDelay(8000)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(RESPONSE_BODY).withFixedDelay(8000))
+        );
 
         Execution running = runnerUtils.runOneUntilRunning(
             "main", "io.kestra.tests", "typesafe-batch-kill", null,
