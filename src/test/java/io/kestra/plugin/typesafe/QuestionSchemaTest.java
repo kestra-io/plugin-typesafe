@@ -44,6 +44,12 @@ class QuestionSchemaTest {
         String taskKey = "io.kestra.plugin.typesafe." + taskClass.getSimpleName();
         Map<String, Object> task = (Map<String, Object>) definitions.get(taskKey);
         Map<String, Object> properties = (Map<String, Object>) task.get("properties");
+        Map<String, Object> httpOptions = (Map<String, Object>) properties.get("options");
+        var optionParts = (java.util.List<Map<String, Object>>) httpOptions.get("allOf");
+        assertThat(optionParts.getFirst().get("$ref"), is("#/definitions/io.kestra.core.http.client.configurations.HttpConfiguration"));
+        Map<String, Object> configuration = (Map<String, Object>) definitions.get("io.kestra.core.http.client.configurations.HttpConfiguration");
+        Map<String, Object> configurationProperties = (Map<String, Object>) configuration.get("properties");
+        assertThat(configurationProperties.keySet().containsAll(Set.of("retry", "retryOnStatusCodesByMethod", "retryableTransportFailureMethods", "timeout")), is(true));
         Map<String, Object> questions = (Map<String, Object>) properties.get("questions");
 
         assertThat(questions.get("type"), is("object"));

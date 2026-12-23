@@ -36,12 +36,12 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.serializers.JacksonMapper;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
-import lombok.Builder.Default;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -58,7 +58,8 @@ import static io.kestra.core.utils.Rethrow.throwFunction;
 @NoArgsConstructor
 @Schema(
     title = "Evaluate a dataset with Jev",
-    description = "Evaluates every record of a dataset against a map of typed questions with Jev, through the TypeSafe System One API, with bounded concurrency. Writes one `{\"state\", \"answers\"}` line per record, in input order, to an ION file."
+    description = "Evaluates every record of a dataset against a map of typed questions with Jev, through the TypeSafe System One API, with bounded concurrency. Writes one `{\"state\", \"answers\"}` line per record, in input order, to an ION file. "
+        + AbstractTypeSafe.HTTP_RETRY_DESCRIPTION
 )
 @Plugin(
     examples = {
@@ -132,8 +133,8 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
     @Schema(
         title = "Concurrency",
         description = "Maximum number of records evaluated concurrently. Requests may complete out of order, but output lines always follow input order. "
-            + "Note that a persistently rate-limited (HTTP 429) call can issue up to 8 HTTP requests per record "
-            + "(initial attempt plus 3 retries, each transparently retried once by the underlying HTTP client), "
+            + "With the default retry policy, a persistently rate-limited (HTTP 429) call can issue up to 8 HTTP requests per record "
+            + "(four core-policy attempts, each transparently retried once by Apache), "
             + "so keep this value modest to stay within the API rate limits."
     )
     @Builder.Default
@@ -172,7 +173,8 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
     /**
      * Submits records and writes results together through a genuinely bounded window.
      *
-     * <p>At most {@code concurrency} futures are outstanding at any time. Results are
+     * <p>
+     * At most {@code concurrency} futures are outstanding at any time. Results are
      * written in original input order (blocking on the earliest pending future, even if
      * later futures complete first). Each written future is removed and its references
      * released immediately. A failure stops further submission: later pending futures
@@ -183,8 +185,7 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
         ExecutorService current,
         HttpClient client,
         RenderedShared shared,
-        int concurrency
-    ) throws Exception {
+        int concurrency) throws Exception {
         File tempFile = runContext.workingDir().createTempFile(".ion").toFile();
         long count = 0;
         long inputTokens = 0;
@@ -205,8 +206,10 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
         int nextIndex = 0;
         int nextToWrite = 0;
 
-        try (OutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE);
-             SequenceWriter writer = JacksonMapper.ofIon().writerFor(Map.class).writeValues(out)) {
+        try (
+            OutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE);
+            SequenceWriter writer = JacksonMapper.ofIon().writerFor(Map.class).writeValues(out)
+        ) {
             while (true) {
                 checkKilled();
                 // Fill the window up to the concurrency bound; stop filling on failure
@@ -275,7 +278,8 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
     /**
      * Reads input records without hand-rolling URI or ION parsing.
      *
-     * <p>Inline lists and maps are consumed directly (each element is one record, in order) so
+     * <p>
+     * Inline lists and maps are consumed directly (each element is one record, in order) so
      * records keep their natural JSON shape ({@code string}, {@code object} or {@code array})
      * for the {@code state} field. Strings (URIs such as {@code kestra://...} or JSON documents)
      * are resolved through {@link Data#from(Object)}, which owns URI detection and ION parsing.
@@ -322,8 +326,7 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
         HttpClient client,
         RenderedShared shared,
         int recordIndex,
-        Object state
-    ) throws Exception {
+        Object state) throws Exception {
         checkKilled();
         try {
             TypeSafeResponse response = evaluateState(
@@ -383,8 +386,7 @@ public class EvaluateBatch extends AbstractTypeSafe implements RunnableTask<Eval
         ExecutorService current,
         Map<Integer, Future<RecordResult>> pending,
         List<Future<RecordResult>> killable,
-        int failedIndex
-    ) {
+        int failedIndex) {
         for (Map.Entry<Integer, Future<RecordResult>> entry : pending.entrySet()) {
             if (entry.getKey() > failedIndex) {
                 entry.getValue().cancel(true);
