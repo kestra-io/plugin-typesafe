@@ -11,6 +11,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -26,7 +27,8 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Evaluate content with Jev",
-    description = "Evaluates a state against a map of typed questions with Jev, through the TypeSafe System One API, and returns one structured answer per question."
+    description = "Evaluates a state against a map of typed questions with Jev, through the TypeSafe System One API, and returns one structured answer per question. "
+        + AbstractTypeSafe.HTTP_RETRY_DESCRIPTION
 )
 @Plugin(
     examples = {
@@ -131,10 +133,12 @@ public class Evaluate extends AbstractTypeSafe implements RunnableTask<Evaluate.
             ? orThrowStateEmpty()
             : runContext.render(this.state).as(Object.class)
                 .filter(value -> !(value instanceof String str && str.isBlank()))
-                .orElseThrow(() -> new IllegalArgumentException(
-                    "Invalid 'state': the content to evaluate is empty. Fix: set 'state' to a valid string, object or array, "
-                        + "e.g. `state: \"Help! My payouts have been failing for 3 days.\"`."
-                ));
+                .orElseThrow(
+                    () -> new IllegalArgumentException(
+                        "Invalid 'state': the content to evaluate is empty. Fix: set 'state' to a valid string, object or array, "
+                            + "e.g. `state: \"Help! My payouts have been failing for 3 days.\"`."
+                    )
+                );
         validateQuestions(shared.questions());
 
         HttpClient client = newClient(runContext);

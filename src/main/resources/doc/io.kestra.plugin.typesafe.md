@@ -66,4 +66,22 @@ The `baseUrl` must be reachable from the Kestra execution environment. For examp
 
 `EvaluateBatch` evaluates every record of a dataset with the same `questions`. Records come from `from` (an inline list, a `kestra://` URI, or a JSON string), are evaluated with bounded `concurrency` (default 5, at most 20), and results are written in input order to an ION file with one `{"state", "answers"}` line per record. The output contains the file `uri`, the `count` of records, and the `model`. If any record fails, the whole task fails with the record index in the error message.
 
-Transient `429` and `529` responses are retried with backoff honoring the `Retry-After` response header; `401` and `422` responses fail fast with an actionable message.
+Both tasks inherit optional HTTP `options`. If `options.retry` is omitted, POST responses `429` and `529` use four total core-policy attempts with exponential delays of 1, 2 and 4 seconds (factor 2, maximum interval 8 seconds). `401`, `422` and `500` fail without policy retries; `401` and `422` include actionable messages. Connection and read timeouts default to 30 and 120 seconds. Timeout-only options preserve the retry defaults and any omitted timeout.
+
+For example, customize the policy on either task:
+
+```yaml
+options:
+  retry:
+    type: exponential
+    interval: PT1S
+    delayFactor: 2.0
+    maxInterval: PT8S
+    maxAttempts: 4
+```
+
+Constant and random core policies are also supported. An explicit `options.retry.maxAttempts: 1` requests one core attempt. Apache's separate automatic retry remains active: persistent `429` can produce eight HTTP requests with the default policy and two even with one core attempt. `529` has no Apache retry; `503` is retried once by Apache unless the core policy is explicitly configured to retry it too. Override POST status codes using `options.retryOnStatusCodesByMethod.POST`; the global `retryOnStatusCodes` list does not configure POST retries.
+
+Plugin-specific `Retry-After` and `retry-after-ms` handling, including the former 60-second plugin wait ceiling, has been removed. Core uses the configured backoff; Apache still honors standard `Retry-After` on its own `429`/`503` retry, without that plugin ceiling. Worker interruption stops core retry sleeps.
+
+POST connection-refused and socket failures remain eligible for policy retries. Core excludes TLS handshake failures and runtime-wrapped DNS errors. Temporary DNS resolution failures can therefore lose retry coverage compared with the previous plugin implementation. Read timeouts and other non-handshake SSL errors remain outside this policy's transport retry coverage.

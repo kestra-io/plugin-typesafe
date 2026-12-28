@@ -22,9 +22,9 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
-import io.kestra.core.utils.IdUtils;
 import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.core.utils.IdUtils;
 
 import jakarta.inject.Inject;
 
@@ -91,10 +91,14 @@ class EvaluateBatchTest {
 
     @Test
     void outOfOrderCompletionKeepsInputOrder() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(50)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("slow-0"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(1500)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(50))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("slow-0"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(1500))
+        );
 
         RunContext runContext = runContextFactory.of();
         EvaluateBatch.Output output = runBatch(runContext, List.of("slow-0", "fast-1", "fast-2"), 3);
@@ -108,8 +112,10 @@ class EvaluateBatchTest {
 
     @Test
     void boundedConcurrency() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(500)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(500))
+        );
 
         RunContext runContext = runContextFactory.of();
         long start = System.currentTimeMillis();
@@ -124,10 +130,14 @@ class EvaluateBatchTest {
 
     @Test
     void concurrencyAboveOneOverlapsRequests() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(100)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("slow"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(800)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(100))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("slow"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(800))
+        );
 
         RunContext runContext = runContextFactory.of();
         long start = System.currentTimeMillis();
@@ -167,7 +177,7 @@ class EvaluateBatchTest {
     @Test
     void emptyBatch() throws Exception {
         RunContext runContext = runContextFactory.of();
-        EvaluateBatch.Output output = runBatch(runContext, List.<String>of(), 2);
+        EvaluateBatch.Output output = runBatch(runContext, List.<String> of(), 2);
 
         assertThat(output.getCount(), is(0L));
         // Intentional: no API call is made for an empty dataset, so there is no model
@@ -180,16 +190,20 @@ class EvaluateBatchTest {
 
     @Test
     void differingResponseModelsReportLastRecord() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("second"))
-            .willReturn(aResponse().withStatus(200).withBody("""
-                {
-                  "model": "jev-9.9.9",
-                  "answers": {"is_urgent": {"type": "noul", "noul": 0.1}},
-                  "usage": {"input_tokens": 1, "output_tokens": 1}
-                }
-                """)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("second"))
+                .willReturn(aResponse().withStatus(200).withBody("""
+                    {
+                      "model": "jev-9.9.9",
+                      "answers": {"is_urgent": {"type": "noul", "noul": 0.1}},
+                      "usage": {"input_tokens": 1, "output_tokens": 1}
+                    }
+                    """))
+        );
 
         RunContext runContext = runContextFactory.of();
         EvaluateBatch.Output output = runBatch(runContext, List.of("first", "second"), 2);
@@ -247,10 +261,14 @@ class EvaluateBatchTest {
 
     @Test
     void recordIndexedFailure() {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("bad-1"))
-            .willReturn(aResponse().withStatus(422).withBody("{\"detail\": \"bad question\"}")));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("bad-1"))
+                .willReturn(aResponse().withStatus(422).withBody("{\"detail\": \"bad question\"}"))
+        );
 
         TypeSafeException e = assertThrows(
             TypeSafeException.class,
@@ -272,7 +290,7 @@ class EvaluateBatchTest {
         );
 
         assertThat(e.getMessage(), containsString("Record index 0"));
-        // 4 outer attempts; the underlying Apache HTTP client transparently retries each 429 once.
+        // 4 core-policy attempts; the underlying Apache HTTP client transparently retries each 429 once.
         server.verify(4 * 2, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
@@ -304,8 +322,12 @@ class EvaluateBatchTest {
 
     @Test
     void zeroOutputTokensAreNotEmittedAsAMetric() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).willReturn(aResponse().withStatus(200)
-            .withBody(SUCCESS_BODY.replace("\"output_tokens\": 5", "\"output_tokens\": 0"))));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).willReturn(
+                aResponse().withStatus(200)
+                    .withBody(SUCCESS_BODY.replace("\"output_tokens\": 5", "\"output_tokens\": 0"))
+            )
+        );
 
         RunContext runContext = runContextFactory.of();
         runBatch(runContext, List.of("a", "b"), 2);
@@ -316,13 +338,16 @@ class EvaluateBatchTest {
 
     @Test
     void killCancelsBatch() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(8000)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(8000))
+        );
 
         EvaluateBatch task = batchTask(List.of("a", "b", "c", "d", "e", "f"), 2);
         RunContext runContext = runContextFactory.of();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
-        Thread thread = Thread.ofVirtual().start(() -> {
+        Thread thread = Thread.ofVirtual().start(() ->
+        {
             try {
                 task.run(runContext);
             } catch (Throwable e) {
@@ -343,15 +368,18 @@ class EvaluateBatchTest {
     }
 
     @Test
-    void killInterruptsRetryAfterWait() throws Exception {
-        // 529 exercises the plugin's own interruptible Retry-After wait (Apache does not retry 529).
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "30").withBody("slow down")));
+    void killInterruptsCoreRetryWait() throws Exception {
+        // 529 exercises the core retry wait; worker interruption must cancel it.
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "30").withBody("slow down"))
+        );
 
         EvaluateBatch task = batchTask(List.of("only"), 1);
         RunContext runContext = runContextFactory.of();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
-        Thread thread = Thread.ofVirtual().start(() -> {
+        Thread thread = Thread.ofVirtual().start(() ->
+        {
             try {
                 task.run(runContext);
             } catch (Throwable e) {
@@ -368,7 +396,7 @@ class EvaluateBatchTest {
 
         assertThat(thread.isAlive(), is(false));
         assertThat(thrown.get(), instanceOf(KilledException.class));
-        // The 30s retry-after wait must not be observed; cancellation wins promptly.
+        // The dropped header does not delay cancellation; worker interruption wins.
         assertThat(System.currentTimeMillis() - killAt < 14000, is(true));
     }
 
@@ -378,8 +406,10 @@ class EvaluateBatchTest {
         // records submitted after the kill beyond the already in-flight window.
         for (int round = 0; round < 3; round++) {
             server.resetAll();
-            server.stubFor(post(urlEqualTo("/v1/systemone"))
-                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(2000)));
+            server.stubFor(
+                post(urlEqualTo("/v1/systemone"))
+                    .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(2000))
+            );
 
             java.util.List<String> records = new java.util.ArrayList<>();
             for (int i = 0; i < 12; i++) {
@@ -389,7 +419,8 @@ class EvaluateBatchTest {
             EvaluateBatch task = batchTask(records, 2);
             RunContext runContext = runContextFactory.of();
             AtomicReference<Throwable> thrown = new AtomicReference<>();
-            Thread thread = Thread.ofVirtual().start(() -> {
+            Thread thread = Thread.ofVirtual().start(() ->
+            {
                 try {
                     task.run(runContext);
                 } catch (Throwable e) {
@@ -423,8 +454,10 @@ class EvaluateBatchTest {
 
         runBatch(runContextFactory.of(), List.of("a"), 1);
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withHeader("Authorization", equalTo("Bearer test-key")));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withHeader("Authorization", equalTo("Bearer test-key"))
+        );
     }
 
     @Test
@@ -446,8 +479,10 @@ class EvaluateBatchTest {
 
         task.run(runContextFactory.of());
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withoutHeader("Authorization"));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withoutHeader("Authorization")
+        );
     }
 
     @Test
@@ -491,10 +526,14 @@ class EvaluateBatchTest {
         // WireMock request-journal concurrency proof: 12 records x 250ms with concurrency 2.
         // record-0 is slow (1000ms) so later records complete out of order; output must stay ordered.
         // Maximum overlap of [loggedDate, loggedDate + totalTime) must be at most 2.
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(250)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("record-0"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(1000)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(250))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("record-0"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(1000))
+        );
 
         java.util.List<String> records = new java.util.ArrayList<>();
         for (int i = 0; i < 12; i++) {
@@ -520,10 +559,14 @@ class EvaluateBatchTest {
 
     @Test
     void earlyFailureStopsFurtherSubmission() {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).withRequestBody(containing("bad-1"))
-            .willReturn(aResponse().withStatus(422).withBody("{\"detail\": \"bad question\"}")));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).withRequestBody(containing("bad-1"))
+                .willReturn(aResponse().withStatus(422).withBody("{\"detail\": \"bad question\"}"))
+        );
 
         java.util.List<String> records = new java.util.ArrayList<>();
         records.add("ok-0");
@@ -607,10 +650,11 @@ class EvaluateBatchTest {
                 total = event.getTiming().getAddedDelay();
             }
             long duration = total != null ? Math.max(0, total.longValue()) : 0L;
-            points.add(new long[]{start, 1L});
-            points.add(new long[]{start + duration, -1L});
+            points.add(new long[] { start, 1L });
+            points.add(new long[] { start + duration, -1L });
         }
-        points.sort((a, b) -> {
+        points.sort((a, b) ->
+        {
             int cmp = Long.compare(a[0], b[0]);
             if (cmp != 0) {
                 return cmp;

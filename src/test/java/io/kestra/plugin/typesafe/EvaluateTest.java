@@ -106,30 +106,32 @@ class EvaluateTest {
 
         runDefaultTask(runContextFactory.of());
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withRequestBody(equalToJson("""
-                {
-                  "state": "Help! My payouts have been failing for 3 days.",
-                  "model": "jev-latest",
-                  "questions": {
-                    "is_urgent": {
-                      "type": "noul",
-                      "instructions": "Does this convey urgency?",
-                      "criteria": {"true": "Explicitly time-sensitive", "false": "No urgency expressed"}
-                    },
-                    "department": {
-                      "type": "choice",
-                      "instructions": "Which team should handle this?",
-                      "criteria": {"billing": "Payments, invoicing, refunds", "technical": null}
-                    },
-                    "frustration": {
-                      "type": "score",
-                      "instructions": "How frustrated is the customer?",
-                      "criteria": ["Calm", "Frustrated", "Very angry"]
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withRequestBody(equalToJson("""
+                    {
+                      "state": "Help! My payouts have been failing for 3 days.",
+                      "model": "jev-latest",
+                      "questions": {
+                        "is_urgent": {
+                          "type": "noul",
+                          "instructions": "Does this convey urgency?",
+                          "criteria": {"true": "Explicitly time-sensitive", "false": "No urgency expressed"}
+                        },
+                        "department": {
+                          "type": "choice",
+                          "instructions": "Which team should handle this?",
+                          "criteria": {"billing": "Payments, invoicing, refunds", "technical": null}
+                        },
+                        "frustration": {
+                          "type": "score",
+                          "instructions": "How frustrated is the customer?",
+                          "criteria": ["Calm", "Frustrated", "Very angry"]
+                        }
+                      }
                     }
-                  }
-                }
-                """)));
+                    """))
+        );
     }
 
     @Test
@@ -138,8 +140,10 @@ class EvaluateTest {
 
         runDefaultTask(runContextFactory.of());
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withHeader("Authorization", equalTo("Bearer " + API_KEY)));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withHeader("Authorization", equalTo("Bearer " + API_KEY))
+        );
     }
 
     @Test
@@ -160,8 +164,10 @@ class EvaluateTest {
 
         task.run(runContextFactory.of());
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withoutHeader("Authorization"));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withoutHeader("Authorization")
+        );
     }
 
     @Test
@@ -223,8 +229,10 @@ class EvaluateTest {
 
     @Test
     void validationError() {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(422).withBody("{\"detail\": [{\"loc\": [\"questions\", \"department\"], \"msg\": \"missing options\"}]}")));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(422).withBody("{\"detail\": [{\"loc\": [\"questions\", \"department\"], \"msg\": \"missing options\"}]}"))
+        );
 
         TypeSafeException e = assertThrows(TypeSafeException.class, () -> runDefaultTask(runContextFactory.of()));
 
@@ -246,13 +254,17 @@ class EvaluateTest {
 
     @Test
     void rateLimitedThenSuccess() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("rate-limit")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(429).withBody("rate limited"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("rate-limit")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("rate-limit")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(429).withBody("rate limited"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("rate-limit")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         Evaluate.Output output = runDefaultTask(runContextFactory.of());
 
@@ -262,13 +274,17 @@ class EvaluateTest {
 
     @Test
     void retriedAttemptsDoNotDoubleCountTokens() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("no-double-count")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(429).withBody("rate limited"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("no-double-count")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("no-double-count")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(429).withBody("rate limited"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("no-double-count")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         RunContext runContext = runContextFactory.of();
         runDefaultTask(runContext);
@@ -280,13 +296,17 @@ class EvaluateTest {
 
     @Test
     void overloaded529ThenSuccess() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("overload")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(529).withBody("overloaded"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("overload")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("overload")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(529).withBody("overloaded"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("overload")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         Evaluate.Output output = runDefaultTask(runContextFactory.of());
 
@@ -302,60 +322,54 @@ class EvaluateTest {
 
         assertThat(e.getStatusCode(), is(429));
         assertThat(e.getMessage(), containsString("4 attempt(s)"));
-        // 4 outer attempts; the underlying Apache HTTP client transparently retries each 429 once,
+        // 4 core-policy attempts; the underlying Apache HTTP client transparently retries each 429 once,
         // so 8 HTTP requests are issued in total.
         server.verify(4 * 2, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
     @Test
-    void retryAfterMsHeaderIsHonored_529() throws Exception {
-        // Use 529 status to test plugin-layer retry-after (Apache does NOT retry 529)
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms-529")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "100").withBody("slow down"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms-529")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
-
-        long start = System.currentTimeMillis();
-        Evaluate.Output output = runDefaultTask(runContextFactory.of());
-        long elapsed = System.currentTimeMillis() - start;
-
-        assertThat(output.getModel(), is("jev-1.13.0"));
-        // Server said retry-after-ms: 100ms. The plugin should wait ~100ms and retry
-        // immediately WITHOUT additional exponential backoff.
-        assertThat(elapsed >= 80, is(true));
-        assertThat(elapsed < 800, is(true)); // Should NOT be ~1100ms+ (100ms server + 1s exponential)
+    void retryAfterMs529UsesCoreBackoff() throws Exception {
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("ms-header")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "30000"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("ms-header")
+                .whenScenarioStateIs("recovered").willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
+        long started = System.nanoTime();
+        assertThat(runDefaultTask(runContextFactory.of()).getModel(), is("jev-1.13.0"));
+        long elapsed = java.time.Duration.ofNanos(System.nanoTime() - started).toMillis();
+        assertThat(elapsed >= 900, is(true));
+        assertThat(elapsed < 5000, is(true));
         server.verify(2, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
     @Test
-    void retryAfterHeaderIsHonored_529() throws Exception {
-        // Use 529 status to test plugin-layer retry-after (Apache does NOT retry 529)
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-529")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "2").withBody("slow down"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-529")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
-
-        long start = System.currentTimeMillis();
-        Evaluate.Output output = runDefaultTask(runContextFactory.of());
-        long elapsed = System.currentTimeMillis() - start;
-
-        assertThat(output.getModel(), is("jev-1.13.0"));
-        // Server said Retry-After: 2 seconds. The plugin should wait ~2 seconds and retry
-        // immediately WITHOUT additional exponential backoff.
-        assertThat(elapsed >= 1900, is(true));
-        assertThat(elapsed < 2900, is(true)); // Should NOT be ~4000ms (2s server + 2s exponential)
+    void retryAfter529UsesCoreBackoff() throws Exception {
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("seconds-header")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "30"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("seconds-header")
+                .whenScenarioStateIs("recovered").willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
+        long started = System.nanoTime();
+        assertThat(runDefaultTask(runContextFactory.of()).getModel(), is("jev-1.13.0"));
+        long elapsed = java.time.Duration.ofNanos(System.nanoTime() - started).toMillis();
+        assertThat(elapsed >= 900, is(true));
+        assertThat(elapsed < 5000, is(true));
         server.verify(2, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
     @Test
     void exhausted529Retries_NoTrailingWait() {
-        // 529 with NO Retry-After header: all 4 outer attempts run (4 requests, no trailing wait after last)
+        // 529 with NO Retry-After header: all 4 core-policy attempts run (4 requests, no trailing wait after last)
         server.stubFor(post(urlEqualTo("/v1/systemone")).willReturn(aResponse().withStatus(529).withBody("overloaded")));
 
         long start = System.currentTimeMillis();
@@ -364,7 +378,7 @@ class EvaluateTest {
 
         assertThat(e.getStatusCode(), is(529));
         assertThat(e.getMessage(), containsString("4 attempt(s)"));
-        // 4 outer attempts; no Apache retries for 529, so 4 requests total
+        // 4 core-policy attempts; no Apache retries for 529, so 4 requests total
         // Should fail quickly without trailing wait after the 4th attempt
         server.verify(4, postRequestedFor(urlEqualTo("/v1/systemone")));
         // If there were an extra trailing wait, elapsed would be significantly larger
@@ -372,14 +386,18 @@ class EvaluateTest {
     }
 
     @Test
-    void retryAfterHeaderIsHonored_429() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1").withBody("slow down"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+    void apacheRetryAfterHeaderIsStillHonored_429() throws Exception {
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("retry-after")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1").withBody("slow down"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("retry-after")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         long start = System.currentTimeMillis();
         Evaluate.Output output = runDefaultTask(runContextFactory.of());
@@ -408,7 +426,7 @@ class EvaluateTest {
 
     @Test
     void exhausted529Retries() {
-        // 529 is not covered by the Apache retry layer, so all 4 outer attempts run: 4 requests.
+        // 529 is not covered by the Apache retry layer, so all 4 core-policy attempts run: 4 requests.
         server.stubFor(post(urlEqualTo("/v1/systemone")).willReturn(aResponse().withStatus(529).withBody("overloaded")));
 
         TypeSafeException e = assertThrows(TypeSafeException.class, () -> runDefaultTask(runContextFactory.of()));
@@ -419,54 +437,61 @@ class EvaluateTest {
     }
 
     @Test
-    void pluginLayerRetryAfterIsHonored() throws Exception {
+    void coreBackoffRunsAfterApache429Retry() throws Exception {
         // The first 429 is consumed by the underlying Apache client's transparent retry;
-        // the second 429 reaches this plugin's retry handling, which must honor Retry-After too.
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1").withBody("slow down"))
-            .willSetStateTo("second"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
-            .whenScenarioStateIs("second")
-            .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1").withBody("slow down"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+        // the second 429 reaches the core policy, whose one-second backoff replaces the header.
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1").withBody("slow down"))
+                .willSetStateTo("second")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
+                .whenScenarioStateIs("second")
+                .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "30").withBody("slow down"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("plugin-retry-after")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         long start = System.currentTimeMillis();
         Evaluate.Output output = runDefaultTask(runContextFactory.of());
         long elapsed = System.currentTimeMillis() - start;
 
         assertThat(output.getModel(), is("jev-1.13.0"));
-        // Two Retry-After: 1 second each. Total should be ~2000ms (2 x 1s server delays)
-        // NOT ~4000ms (2s server + 2s exponential backoff)
+        // Apache waits one second, then core applies its one-second configured backoff.
         assertThat(elapsed >= 1800, is(true));
-        assertThat(elapsed < 3000, is(true)); // Should NOT be ~4000ms (2s server + 2s exponential)
+        assertThat(elapsed < 5000, is(true));
         server.verify(3, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
     @Test
-    void retryAfterMsHeaderIsHonored() throws Exception {
+    void apache429RetryUsesItsDefaultDelayForMillisecondHeader() throws Exception {
         // Use 429 status (same as retryAfterHeaderIsHonored) to isolate header parsing
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(429).withHeader("retry-after-ms", "500").withBody("slow down"))
-            .willSetStateTo("recovered"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms")
-            .whenScenarioStateIs("recovered")
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(429).withHeader("retry-after-ms", "500").withBody("slow down"))
+                .willSetStateTo("recovered")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("retry-after-ms")
+                .whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY))
+        );
 
         long start = System.currentTimeMillis();
         Evaluate.Output output = runDefaultTask(runContextFactory.of());
         long elapsed = System.currentTimeMillis() - start;
 
         assertThat(output.getModel(), is("jev-1.13.0"));
-        // Server said retry-after-ms: 500ms. The plugin should wait ~500ms and retry
-        // immediately WITHOUT additional exponential backoff.
-        assertThat(elapsed >= 400, is(true));
-        // More generous upper bound to account for test environment variability
-        assertThat(elapsed < 2500, is(true)); // Should NOT be ~2500ms+ (500ms server + exponential backoff)
+        // Apache ignores the nonstandard millisecond header and waits its default one second.
+        assertThat(elapsed >= 900, is(true));
+        assertThat(elapsed < 2500, is(true));
         server.verify(2, postRequestedFor(urlEqualTo("/v1/systemone")));
     }
 
@@ -520,8 +545,12 @@ class EvaluateTest {
 
     @Test
     void zeroOutputTokensAreNotEmittedAsAMetric() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone")).willReturn(aResponse().withStatus(200)
-            .withBody(SUCCESS_BODY.replace("\"output_tokens\": 20", "\"output_tokens\": 0"))));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).willReturn(
+                aResponse().withStatus(200)
+                    .withBody(SUCCESS_BODY.replace("\"output_tokens\": 20", "\"output_tokens\": 0"))
+            )
+        );
 
         RunContext runContext = runContextFactory.of();
         runDefaultTask(runContext);
@@ -573,16 +602,18 @@ class EvaluateTest {
         RunContext runContext = runContextFactory.of(Map.of("topic", "payouts", "ticket", "Payouts failing"));
         task.run(runContext);
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withRequestBody(equalToJson("""
-                {
-                  "state": "Payouts failing",
-                  "model": "jev-latest",
-                  "questions": {
-                    "is_urgent": {"type": "noul", "instructions": "Is payouts urgent?"}
-                  }
-                }
-                """)));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withRequestBody(equalToJson("""
+                    {
+                      "state": "Payouts failing",
+                      "model": "jev-latest",
+                      "questions": {
+                        "is_urgent": {"type": "noul", "instructions": "Is payouts urgent?"}
+                      }
+                    }
+                    """))
+        );
     }
 
     @Test
@@ -610,16 +641,18 @@ class EvaluateTest {
 
         assertThat(output.getModel(), is("jev-1.13.0"));
         assertThat(output.getAnswers().size(), is(3));
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withRequestBody(equalToJson("""
-                {
-                  "state": "Help! My payouts have been failing for 3 days.",
-                  "model": "jev-latest",
-                  "questions": {
-                    "is_urgent": {"type": "noul", "instructions": "Does this convey urgency?"}
-                  }
-                }
-                """)));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withRequestBody(equalToJson("""
+                    {
+                      "state": "Help! My payouts have been failing for 3 days.",
+                      "model": "jev-latest",
+                      "questions": {
+                        "is_urgent": {"type": "noul", "instructions": "Does this convey urgency?"}
+                      }
+                    }
+                    """))
+        );
     }
 
     @Test
@@ -638,9 +671,13 @@ class EvaluateTest {
             .baseUrl(Property.ofValue(server.baseUrl()))
             .model(Property.ofValue("jev-latest"))
             .state(Property.ofValue(state))
-            .questions(Property.ofValue(Map.of(
-                "is_urgent", Question.builder().type(QuestionType.NOUL).instructions("Is this urgent?").build()
-            )))
+            .questions(
+                Property.ofValue(
+                    Map.of(
+                        "is_urgent", Question.builder().type(QuestionType.NOUL).instructions("Is this urgent?").build()
+                    )
+                )
+            )
             .build();
 
         RunContext runContext = runContextFactory.of();
@@ -648,28 +685,31 @@ class EvaluateTest {
 
         assertThat(output.getModel(), is("jev-1.13.0"));
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withRequestBody(equalToJson("""
-                {
-                  "state": {
-                    "customer": "John Doe",
-                    "issue": "Payment failed",
-                    "metadata": {"orderId": 123, "retryCount": 3}
-                  },
-                  "model": "jev-latest",
-                  "questions": {
-                    "is_urgent": {"type": "noul", "instructions": "Is this urgent?"}
-                  }
-                }
-                """)));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withRequestBody(equalToJson("""
+                    {
+                      "state": {
+                        "customer": "John Doe",
+                        "issue": "Payment failed",
+                        "metadata": {"orderId": 123, "retryCount": 3}
+                      },
+                      "model": "jev-latest",
+                      "questions": {
+                        "is_urgent": {"type": "noul", "instructions": "Is this urgent?"}
+                      }
+                    }
+                    """))
+        );
     }
 
     @Test
-    void always529WithRetryAfterIsBoundedToFourAttempts() {
-        // 529 uses the plugin-layer Retry-After path (no Apache transparent retry):
-        // an always-529 with Retry-After must stop after exactly four total attempts.
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded")));
+    void always529WithHeaderStillHasFourCoreAttempts() {
+        // Core ignores the header and stops after four policy attempts; Apache does not retry 529.
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
+        );
 
         TypeSafeException e = assertThrows(TypeSafeException.class, () -> runDefaultTask(runContextFactory.of()));
 
@@ -679,27 +719,42 @@ class EvaluateTest {
     }
 
     @Test
-    void retryAfterOnFinalAttemptDoesNotWait() {
-        // First three attempts wait 50ms each; the fourth fails with Retry-After: 2.
-        // A correct implementation throws immediately without the trailing 2s wait.
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
-            .whenScenarioStateIs("Started")
-            .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
-            .willSetStateTo("second"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
-            .whenScenarioStateIs("second")
-            .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
-            .willSetStateTo("third"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
-            .whenScenarioStateIs("third")
-            .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
-            .willSetStateTo("fourth"));
-        server.stubFor(post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
-            .whenScenarioStateIs("fourth")
-            .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "2").withBody("overloaded")));
+    void corePolicyDoesNotWaitAfterFinalResponse() {
+        // The configured constant policy waits 50ms between attempts, with no final wait.
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
+                .whenScenarioStateIs("Started")
+                .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
+                .willSetStateTo("second")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
+                .whenScenarioStateIs("second")
+                .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
+                .willSetStateTo("third")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
+                .whenScenarioStateIs("third")
+                .willReturn(aResponse().withStatus(529).withHeader("retry-after-ms", "50").withBody("overloaded"))
+                .willSetStateTo("fourth")
+        );
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone")).inScenario("final-retry-after")
+                .whenScenarioStateIs("fourth")
+                .willReturn(aResponse().withStatus(529).withHeader("Retry-After", "2").withBody("overloaded"))
+        );
 
         long start = System.currentTimeMillis();
-        TypeSafeException e = assertThrows(TypeSafeException.class, () -> runDefaultTask(runContextFactory.of()));
+        TypeSafeException e = assertThrows(
+            TypeSafeException.class, () -> runDefaultTask(
+                runContextFactory.of(), AbstractTypeSafe.defaultOptions().toBuilder()
+                    .retry(
+                        io.kestra.core.models.tasks.retrys.Constant.builder()
+                            .interval(java.time.Duration.ofMillis(50)).maxAttempts(4).build()
+                    ).build()
+            )
+        );
         long elapsed = System.currentTimeMillis() - start;
 
         assertThat(e.getStatusCode(), is(529));
@@ -795,8 +850,10 @@ class EvaluateTest {
 
         task.run(runContextFactory.of());
 
-        server.verify(postRequestedFor(urlEqualTo("/v1/systemone"))
-            .withoutHeader("Authorization"));
+        server.verify(
+            postRequestedFor(urlEqualTo("/v1/systemone"))
+                .withoutHeader("Authorization")
+        );
     }
 
     @Test
@@ -866,8 +923,10 @@ class EvaluateTest {
 
     @Test
     void killDuringRequestSurfacesKilled() throws Exception {
-        server.stubFor(post(urlEqualTo("/v1/systemone"))
-            .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(8000)));
+        server.stubFor(
+            post(urlEqualTo("/v1/systemone"))
+                .willReturn(aResponse().withStatus(200).withBody(SUCCESS_BODY).withFixedDelay(8000))
+        );
 
         Map<String, Question> questions = Map.of(
             "is_urgent", Question.builder().type(QuestionType.NOUL).instructions("Is this urgent?").build()
@@ -884,7 +943,8 @@ class EvaluateTest {
 
         RunContext runContext = runContextFactory.of();
         java.util.concurrent.atomic.AtomicReference<Throwable> thrown = new java.util.concurrent.atomic.AtomicReference<>();
-        Thread thread = Thread.ofVirtual().start(() -> {
+        Thread thread = Thread.ofVirtual().start(() ->
+        {
             try {
                 task.run(runContext);
             } catch (Throwable e) {
@@ -906,26 +966,36 @@ class EvaluateTest {
     }
 
     private Evaluate.Output runDefaultTask(RunContext runContext) throws Exception {
+        return runDefaultTask(runContext, null);
+    }
+
+    private Evaluate.Output runDefaultTask(RunContext runContext, io.kestra.core.http.client.configurations.HttpConfiguration httpOptions) throws Exception {
         Map<String, Object> billing = Map.of("billing", "Payments, invoicing, refunds");
         Map<String, Object> options = new LinkedHashMap<>(billing);
         options.put("technical", null);
         Map<String, Question> questions = new LinkedHashMap<>();
-        questions.put("is_urgent", Question.builder()
-            .type(QuestionType.NOUL)
-            .instructions("Does this convey urgency?")
-            .whenTrue("Explicitly time-sensitive")
-            .whenFalse("No urgency expressed")
-            .build());
-        questions.put("department", Question.builder()
-            .type(QuestionType.CHOICE)
-            .instructions("Which team should handle this?")
-            .options(options)
-            .build());
-        questions.put("frustration", Question.builder()
-            .type(QuestionType.SCORE)
-            .instructions("How frustrated is the customer?")
-            .levels(List.of("Calm", "Frustrated", "Very angry"))
-            .build());
+        questions.put(
+            "is_urgent", Question.builder()
+                .type(QuestionType.NOUL)
+                .instructions("Does this convey urgency?")
+                .whenTrue("Explicitly time-sensitive")
+                .whenFalse("No urgency expressed")
+                .build()
+        );
+        questions.put(
+            "department", Question.builder()
+                .type(QuestionType.CHOICE)
+                .instructions("Which team should handle this?")
+                .options(options)
+                .build()
+        );
+        questions.put(
+            "frustration", Question.builder()
+                .type(QuestionType.SCORE)
+                .instructions("How frustrated is the customer?")
+                .levels(List.of("Calm", "Frustrated", "Very angry"))
+                .build()
+        );
 
         Evaluate task = Evaluate.builder()
             .id("evaluate")
@@ -935,6 +1005,7 @@ class EvaluateTest {
             .model(Property.ofValue("jev-latest"))
             .state(Property.ofValue("Help! My payouts have been failing for 3 days."))
             .questions(Property.ofValue(questions))
+            .options(httpOptions)
             .build();
         return task.run(runContext);
     }

@@ -3,23 +3,16 @@ package io.kestra.plugin.typesafe;
 import java.io.IOException;
 import java.net.SocketException;
 import java.net.URI;
-import java.net.http.HttpHeaders;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import javax.net.ssl.SSLException;
-
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.exceptions.KilledException;
@@ -37,7 +30,7 @@ import io.kestra.core.models.tasks.Task;
 import io.kestra.core.models.tasks.retrys.Exponential;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
-import io.kestra.core.utils.RetryUtils;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.AccessLevel;
@@ -48,7 +41,7 @@ import lombok.experimental.SuperBuilder;
 
 /**
  * Shared base for the TypeSafe tasks: authentication, request building, status-dispatched
- * errors, retries with {@code retry-after} support, and cooperative cancellation.
+ * errors, configurable core HTTP retries, and cooperative cancellation.
  */
 @SuperBuilder
 @Getter
@@ -57,25 +50,38 @@ public abstract class AbstractTypeSafe extends Task {
     protected static final String DEFAULT_BASE_URL = "https://api.typesafe.ai";
     protected static final String DEFAULT_MODEL = "jev-latest";
 
-    private static final Set<Integer> RETRYABLE_STATUSES = Set.of(429, 529);
-
-    /** Initial attempt plus 3 retries. */
     private static final int MAX_ATTEMPTS = 4;
-
-    /** Upper bound for a single server-directed {@code retry-after} wait. */
-    private static final long MAX_RETRY_AFTER_WAIT_MS = 60_000L;
-    private static final long RETRY_AFTER_POLL_MS = 100L;
+    protected static final String HTTP_RETRY_DESCRIPTION = "Optional options.retry defaults to exponential retries for POST HTTP 429 and 529: "
+        + "four total core-policy attempts, one-second initial delay, factor two, and an eight-second maximum interval. "
+        + "Apache automatic retries remain active, so persistent 429 can issue eight actual requests. "
+        + "The plugin no longer honors Retry-After or retry-after-ms; core backoff applies instead. "
+        + "Apache still honors standard Retry-After for its own 429/503 retry. "
+        + "Set options.retry.maxAttempts to 1 for one core attempt; Apache may still retry. ";
 
     /**
-     * Note on retry layering (verified against Kestra 1.3.39 / Apache HttpClient 5.6):
-     * Kestra's {@code HttpClient} does not expose a retry-strategy setting, and the underlying
-     * Apache client transparently retries HTTP 429 and 503 responses once (waiting ~1s and
-     * honoring the {@code Retry-After} header itself). That inner retry is invisible to this
-     * class: the {@code RetryUtils} policy above applies on top, so a persistently rate-limited
-     * call can issue up to {@code MAX_ATTEMPTS x 2} HTTP requests for 429s. HTTP 401, 422 and 529
-     * are not retried by the Apache layer (verified by tests); all of their retries, if any,
-     * come from this class.
+     * Kestra 1.3.51 applies one configured core retry policy above Apache HttpClient's
+     * automatic retry. Four core attempts can therefore issue eight HTTP requests for
+     * persistent 429 responses; 529 is retried only by core, and 503 only by Apache
+     * unless configured otherwise. The plugin adds no retry loop or header delay.
+     * Apache still honors standard Retry-After on its own 429/503 retry; core uses
+     * configured backoff and ignores Retry-After and retry-after-ms.
      */
+    @Schema(
+        title = "HTTP client options",
+        description = "Optional HTTP configuration shared by Evaluate and EvaluateBatch. When options.retry is omitted, "
+            + "POST responses 429 and 529 use exponential backoff with four total core-policy attempts, "
+            + "a one-second initial delay, factor two, and an eight-second maximum interval. "
+            + "Set options.retry to a constant, exponential or random policy; maxAttempts: 1 disables core retries. "
+            + "Apache's automatic retry remains active, so persistent 429 can issue eight HTTP requests with the default policy "
+            + "and two even with maxAttempts: 1. The plugin no longer applies Retry-After or retry-after-ms delays; "
+            + "Apache still handles standard Retry-After for its own 429/503 retry. "
+            + "Defaults are 30-second connect and 120-second read timeouts. "
+            + "POST transport retries are enabled, but core excludes TLS handshake and runtime-wrapped DNS failures. "
+            + "Worker interruption cancels retry sleeps. Use retryOnStatusCodesByMethod.POST to override POST statuses."
+    )
+    @PluginProperty(group = "advanced")
+    @JsonDeserialize(using = TypeSafeHttpConfigurationDeserializer.class)
+    protected HttpConfiguration options;
 
     @Schema(
         title = "TypeSafe API key",
@@ -131,7 +137,8 @@ public abstract class AbstractTypeSafe extends Task {
      * for subclasses implementing {@code RunnableTask}; declared here so cancellation resources
      * can be shared.
      *
-     * <p>Cooperative cancellation: this only sets the {@code killed} flag and closes the shared
+     * <p>
+     * Cooperative cancellation: this only sets the {@code killed} flag and closes the shared
      * HTTP client (which unblocks the synchronous Apache-based calls used by {@link #evaluateState}).
      * It deliberately does not interrupt any thread: the worker interrupts the run thread after
      * {@code kill()} returns, and the run thread observes cancellation via {@link #isKilled()} /
@@ -164,19 +171,58 @@ public abstract class AbstractTypeSafe extends Task {
     }
 
     protected HttpClient newClient(RunContext runContext) throws IllegalVariableEvaluationException {
-        HttpClient client = new HttpClient(
-            runContext,
-            HttpConfiguration.builder()
-                .timeout(
-                    TimeoutConfiguration.builder()
-                        .connectTimeout(Property.ofValue(Duration.ofSeconds(30)))
-                        .readIdleTimeout(Property.ofValue(Duration.ofSeconds(120)))
-                        .build()
-                )
-                .build()
-        );
+        HttpClient client = new HttpClient(runContext, effectiveOptions());
         activeClient.set(client);
         return client;
+    }
+
+    static HttpConfiguration defaultOptions() {
+        return HttpConfiguration.builder()
+            .retry(retryPolicy())
+            .retryOnStatusCodesByMethod(Property.ofValue(Map.of("POST", List.of(429, 529))))
+            .retryableTransportFailureMethods(Property.ofValue(List.of("POST")))
+            .timeout(
+                TimeoutConfiguration.builder()
+                    .connectTimeout(Property.ofValue(Duration.ofSeconds(30)))
+                    .readIdleTimeout(Property.ofValue(Duration.ofSeconds(120)))
+                    .build()
+            )
+            .build();
+    }
+
+    /**
+     * YAML/JSON options receive defaults only for omitted fields during deserialization.
+     * A supplied Java HttpConfiguration is already fully built: its non-null values,
+     * including core's one-attempt policy, are respected without equality heuristics.
+     */
+    HttpConfiguration effectiveOptions() {
+        if (options == null) {
+            return defaultOptions();
+        }
+        var defaults = defaultOptions();
+        var timeout = options.getTimeout();
+        return options.toBuilder()
+            .retry(options.getRetry() == null ? defaults.getRetry() : options.getRetry())
+            .retryOnStatusCodesByMethod(
+                options.getRetryOnStatusCodesByMethod() == null
+                    ? defaults.getRetryOnStatusCodesByMethod()
+                    : options.getRetryOnStatusCodesByMethod()
+            )
+            .timeout(
+                TimeoutConfiguration.builder()
+                    .connectTimeout(
+                        timeout == null || timeout.getConnectTimeout() == null
+                            ? defaults.getTimeout().getConnectTimeout()
+                            : timeout.getConnectTimeout()
+                    )
+                    .readIdleTimeout(
+                        timeout == null || timeout.getReadIdleTimeout() == null
+                            ? defaults.getTimeout().getReadIdleTimeout()
+                            : timeout.getReadIdleTimeout()
+                    )
+                    .build()
+            )
+            .build();
     }
 
     protected void releaseClient() {
@@ -199,7 +245,8 @@ public abstract class AbstractTypeSafe extends Task {
         if (rendered == null || rendered.isEmpty()) {
             throw new IllegalArgumentException("Invalid questions: at least one question is required. Fix: add one or more entries to 'questions'.");
         }
-        rendered.forEach((id, question) -> {
+        rendered.forEach((id, question) ->
+        {
             if (question == null) {
                 throw new IllegalArgumentException("Invalid question '" + id + "': the question definition is empty. Fix: set 'type' and 'instructions' for '" + id + "'.");
             }
@@ -220,8 +267,7 @@ public abstract class AbstractTypeSafe extends Task {
         String apiKey,
         String model,
         Object state,
-        Map<String, Question> questions
-    ) throws Exception {
+        Map<String, Question> questions) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("state", state);
         body.put("model", model);
@@ -249,59 +295,28 @@ public abstract class AbstractTypeSafe extends Task {
 
         runContext.logger().debug("Evaluating {} question(s) with model '{}'.", questions.size(), model);
 
-        // All retries share a single MAX_ATTEMPTS budget: server-directed Retry-After
-        // waits are handled inside executeRequestWithRetryAfterHandling while other
-        // retryable errors go through RetryUtils exponential backoff. The shared
-        // totalAttempts counter guarantees at most four total HTTP attempts.
-        AtomicInteger totalAttempts = new AtomicInteger(0);
+        checkKilled();
         HttpResponse<String> response;
         try {
-            response = RetryUtils.<HttpResponse<String>, Exception>of(retryPolicy(), runContext.logger())
-                .run((res, err) -> totalAttempts.get() < MAX_ATTEMPTS && isRetryableWithoutRetryAfter(err), () -> {
-                    return executeRequestWithRetryAfterHandling(runContext, client, request, totalAttempts);
-                });
-        } catch (KilledException e) {
-            throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (isKilled()) {
-                throw new KilledException("TypeSafe task was killed.");
-            }
-            throw e;
-        } catch (RetryUtils.RetryFailed e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof KilledException killedException) {
-                throw killedException;
-            }
-            if (cause instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-                if (isKilled()) {
-                    throw new KilledException("TypeSafe task was killed.");
-                }
-            }
-            if (isKilled() && isKillRelated(cause)) {
-                throw new KilledException("TypeSafe task was killed.");
-            }
-            throw exhausted(e);
-        } catch (HttpClientResponseException e) {
-            // Retry-After exhaustion already consumed the shared budget inside
-            // executeRequestWithRetryAfterHandling: surface the same "N attempt(s)"
-            // shape as the RetryUtils exhaustion path instead of a plain status error.
-            if (isRetryableStatus(e) && totalAttempts.get() >= MAX_ATTEMPTS) {
-                int status = e.getResponse() != null ? e.getResponse().getStatus().getCode() : -1;
-                throw new TypeSafeException(
-                    status,
-                    "TypeSafe API request failed after " + totalAttempts.get() + " attempt(s): " + e.getMessage()
-                        + ". Fix: check the API status and rate limits, then retry the task with a lower concurrency.",
-                    e
+            // Core owns all policy attempts. Apache's automatic retry remains underneath.
+            response = client.request(request, String.class);
+            if (response.getStatus().getCode() >= 400) {
+                throw new HttpClientResponseException(
+                    "Failed http request with response code '" + response.getStatus().getCode() + "'", response
                 );
             }
-            throw mapStatusError(e);
         } catch (Exception e) {
-            // A kill closes the shared client while a request is in flight; the resulting
-            // transport error must surface as cancellation, not as an ordinary failure.
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                if (cause instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
             if (isKilled() && isKillRelated(e)) {
                 throw new KilledException("TypeSafe task was killed.");
+            }
+            if (e instanceof HttpClientResponseException responseException) {
+                throw mapStatusError(responseException);
             }
             throw e;
         }
@@ -327,72 +342,10 @@ public abstract class AbstractTypeSafe extends Task {
         } catch (JsonProcessingException e) {
             throw new TypeSafeException(
                 response.getStatus().getCode(),
-                "TypeSafe API returned a malformed response body that could not be parsed as JSON (HTTP " + response.getStatus().getCode() + "). Fix: retry the task; if the problem persists, contact TypeSafe support.",
+                "TypeSafe API returned a malformed response body that could not be parsed as JSON (HTTP " + response.getStatus().getCode()
+                    + "). Fix: retry the task; if the problem persists, contact TypeSafe support.",
                 e
             );
-        }
-    }
-
-    /**
-     * Executes the HTTP request, handling server-provided Retry-After headers by waiting
-     * for the specified delay and retrying immediately (without additional exponential backoff).
-     * For other retryable errors (network issues, 429/529 without Retry-After), the exception
-     * is propagated to RetryUtils which applies exponential backoff.
-     *
-     * <p>All attempts share a single {@code MAX_ATTEMPTS} budget via {@code totalAttempts}:
-     * each {@code client.request} call increments the counter, Retry-After waits never run
-     * after the final attempt, and exceeding the budget propagates without further waiting.
-     */
-    private HttpResponse<String> executeRequestWithRetryAfterHandling(
-        RunContext runContext,
-        HttpClient client,
-        HttpRequest request,
-        AtomicInteger totalAttempts
-    ) throws Exception {
-        while (true) {
-            checkKilled();
-            int attempt = totalAttempts.incrementAndGet();
-            try {
-                HttpResponse<String> resp = client.request(request, String.class);
-                if (resp.getStatus().getCode() >= 400) {
-                    throw new HttpClientResponseException(
-                        "Failed http request with response code '" + resp.getStatus().getCode() + "'",
-                        resp
-                    );
-                }
-                return resp;
-            } catch (HttpClientResponseException e) {
-                if (isRetryableStatus(e)) {
-                    long waitMs = parseRetryAfterMs(e);
-                    if (waitMs > 0) {
-                        // Never wait after the final attempt: fail fast so callers see
-                        // exactly MAX_ATTEMPTS requests with no trailing delay.
-                        if (attempt >= MAX_ATTEMPTS) {
-                            throw e;
-                        }
-                        // Server provided Retry-After: wait exactly that long, then retry immediately
-                        // (no additional exponential backoff - the server-provided delay replaces it).
-                        // The wait itself polls isKilled(); a worker interrupt surfaces as
-                        // InterruptedException, which must become cancellation, not a retry.
-                        try {
-                            waitForRetryAfter(runContext.logger(), e);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            throw new KilledException("TypeSafe task was killed.");
-                        }
-                        continue; // Retry immediately after waiting
-                    }
-                }
-                // For other retryable errors (network issues, 429/529 without Retry-After),
-                // propagate to RetryUtils which will apply exponential backoff
-                throw e;
-            } catch (Exception e) {
-                // Closed-client transport errors after a kill must not be retried as ordinary failures.
-                if (isKilled() && isKillRelated(e)) {
-                    throw new KilledException("TypeSafe task was killed.");
-                }
-                throw e;
-            }
         }
     }
 
@@ -402,17 +355,21 @@ public abstract class AbstractTypeSafe extends Task {
      */
     private boolean isKillRelated(Throwable err) {
         for (Throwable current = err; current != null; current = current.getCause()) {
-            if (current instanceof KilledException
-                || current instanceof InterruptedException
-                || current instanceof java.io.InterruptedIOException
-                || current instanceof java.nio.channels.ClosedChannelException
-                || current instanceof java.nio.channels.ClosedByInterruptException
-                || current instanceof java.nio.channels.AsynchronousCloseException) {
+            if (
+                current instanceof KilledException
+                    || current instanceof InterruptedException
+                    || current instanceof java.io.InterruptedIOException
+                    || current instanceof java.nio.channels.ClosedChannelException
+                    || current instanceof java.nio.channels.ClosedByInterruptException
+                    || current instanceof java.nio.channels.AsynchronousCloseException
+            ) {
                 return true;
             }
-            if (current instanceof HttpClientRequestException
-                || current instanceof SocketException
-                || current instanceof IOException) {
+            if (
+                current instanceof HttpClientRequestException
+                    || current instanceof SocketException
+                    || current instanceof IOException
+            ) {
                 return true;
             }
             if (current instanceof IllegalStateException) {
@@ -421,48 +378,19 @@ public abstract class AbstractTypeSafe extends Task {
             String message = current.getMessage();
             if (message != null) {
                 String lower = message.toLowerCase(Locale.ROOT);
-                if (lower.contains("closed")
-                    || lower.contains("close")
-                    || lower.contains("shut down")
-                    || lower.contains("shutdown")
-                    || lower.contains("interrupted")
-                    || lower.contains("interrupt")
-                    || lower.contains("cancelled")
-                    || lower.contains("canceled")) {
+                if (
+                    lower.contains("closed")
+                        || lower.contains("close")
+                        || lower.contains("shut down")
+                        || lower.contains("shutdown")
+                        || lower.contains("interrupted")
+                        || lower.contains("interrupt")
+                        || lower.contains("cancelled")
+                        || lower.contains("canceled")
+                ) {
                     return true;
                 }
             }
-        }
-        return false;
-    }
-
-    /**
-     * Determines if an error is retryable without considering server-provided Retry-After.
-     * Used by RetryUtils to decide whether to apply exponential backoff.
-     * Errors with server-provided Retry-After are handled separately in executeRequestWithRetryAfterHandling.
-     */
-    private boolean isRetryableWithoutRetryAfter(Throwable err) {
-        if (err instanceof HttpClientResponseException responseException) {
-            // Only retry 429/529 if they DON'T have a Retry-After header
-            // (those are handled manually in executeRequestWithRetryAfterHandling)
-            if (isRetryableStatus(responseException)) {
-                long waitMs = parseRetryAfterMs(responseException);
-                return waitMs <= 0; // Only retry via RetryUtils if NO Retry-After header
-            }
-            return false;
-        }
-        if (err instanceof HttpClientRequestException
-            || err instanceof SocketException) {
-            return true;
-        }
-        // Only wrap IOException causes that are connection-related
-        if (err instanceof RuntimeException runtimeException && runtimeException.getCause() instanceof IOException) {
-            IOException ioException = (IOException) runtimeException.getCause();
-            // Only retry connection-related IOExceptions, not SSL or other issues
-            return ioException instanceof SocketException
-                || ioException instanceof java.net.ConnectException
-                || ioException instanceof java.net.UnknownHostException
-                || ioException instanceof java.net.NoRouteToHostException;
         }
         return false;
     }
@@ -514,12 +442,7 @@ public abstract class AbstractTypeSafe extends Task {
         }
     }
 
-    /**
-     * Exponential backoff: initial delay around 1 second, doubling per attempt up to an
-     * 8-second cap, for an initial attempt plus 3 retries. A server-provided
-     * {@code Retry-After} / {@code retry-after-ms} header overrides the calculated delay
-     * for that attempt (see {@code waitForRetryAfter}).
-     */
+    /** Default core policy: initial attempt plus three retries, with 1/2/4-second delays. */
     static Exponential retryPolicy() {
         return Exponential.builder()
             .interval(Duration.ofSeconds(1))
@@ -529,150 +452,35 @@ public abstract class AbstractTypeSafe extends Task {
             .build();
     }
 
-    private static boolean isRetryable(Throwable err) {
-        if (err instanceof HttpClientResponseException responseException) {
-            return isRetryableStatus(responseException);
-        }
-        if (err instanceof HttpClientRequestException
-            || err instanceof SocketException
-            || err instanceof SSLException) {
-            return true;
-        }
-        if (err instanceof RuntimeException runtimeException && runtimeException.getCause() instanceof IOException) {
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isRetryableStatus(HttpClientResponseException e) {
-        return e.getResponse() != null && RETRYABLE_STATUSES.contains(e.getResponse().getStatus().getCode());
-    }
-
-    /**
-     * Honors the {@code retry-after} (seconds or HTTP-date) and {@code retry-after-ms}
-     * (milliseconds) response headers with an interruptible, kill-aware wait.
-     */
-    private void waitForRetryAfter(org.slf4j.Logger logger, HttpClientResponseException e) throws InterruptedException {
-        long waitMs = Math.min(parseRetryAfterMs(e), MAX_RETRY_AFTER_WAIT_MS);
-        if (waitMs <= 0) {
-            return;
-        }
-        logger.debug("TypeSafe API asked to wait {} ms before retrying.", waitMs);
-        long deadline = System.currentTimeMillis() + waitMs;
-        while (true) {
-            if (isKilled()) {
-                throw new KilledException("TypeSafe task was killed while waiting to retry.");
-            }
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                return;
-            }
-            Thread.sleep(Math.min(remaining, RETRY_AFTER_POLL_MS));
-        }
-    }
-
-    private static long parseRetryAfterMs(HttpClientResponseException e) {
-        if (e.getResponse() == null || e.getResponse().getHeaders() == null) {
-            return 0;
-        }
-        // Try standard header names (case-insensitive lookup via iteration for robustness)
-        long waitMs = findRetryAfterHeader(e.getResponse().getHeaders());
-        return Math.min(waitMs, MAX_RETRY_AFTER_WAIT_MS);
-    }
-
-    private static long findRetryAfterHeader(HttpHeaders headers) {
-        if (headers == null) {
-            return 0;
-        }
-        // Use the case-insensitive map view for robust header lookup
-        Map<String, List<String>> headerMap = headers.map();
-
-        // Try retry-after-ms first (milliseconds) - check multiple common casings
-        List<String> retryAfterMsValues = headerMap.get("retry-after-ms");
-        if (retryAfterMsValues == null || retryAfterMsValues.isEmpty()) {
-            retryAfterMsValues = findHeaderCaseInsensitive(headerMap, "retry-after-ms");
-        }
-        if (retryAfterMsValues != null && !retryAfterMsValues.isEmpty()) {
-            try {
-                return Math.max(0, Long.parseLong(retryAfterMsValues.get(0).trim()));
-            } catch (NumberFormatException ignored) {
-                // fall through to retry-after
-            }
-        }
-        // Try retry-after (seconds) - try multiple common casings
-        List<String> retryAfterValues = headerMap.get("retry-after");
-        if (retryAfterValues == null || retryAfterValues.isEmpty()) {
-            retryAfterValues = headerMap.get("Retry-After");
-        }
-        if (retryAfterValues == null || retryAfterValues.isEmpty()) {
-            retryAfterValues = headerMap.get("Retry-After-MS");
-        }
-        if (retryAfterValues == null || retryAfterValues.isEmpty()) {
-            retryAfterValues = headerMap.get("Retry-After-Ms");
-        }
-        if (retryAfterValues == null || retryAfterValues.isEmpty()) {
-            retryAfterValues = findHeaderCaseInsensitive(headerMap, "retry-after");
-        }
-        if (retryAfterValues == null || retryAfterValues.isEmpty()) {
-            retryAfterValues = findHeaderCaseInsensitive(headerMap, "retry-after-ms");
-        }
-        if (retryAfterValues != null && !retryAfterValues.isEmpty()) {
-            String value = retryAfterValues.get(0).trim();
-            try {
-                return Math.max(0, Long.parseLong(value) * 1000L);
-            } catch (NumberFormatException ignored) {
-                // fall through to HTTP-date parsing
-            }
-            try {
-                Instant retryAt = DateTimeFormatter.RFC_1123_DATE_TIME.parse(value, Instant::from);
-                return Math.max(0, retryAt.toEpochMilli() - System.currentTimeMillis());
-            } catch (Exception ignored) {
-                return 0;
-            }
-        }
-        return 0;
-    }
-
-    private static List<String> findHeaderCaseInsensitive(Map<String, List<String>> headerMap, String targetName) {
-        String targetLower = targetName.toLowerCase(Locale.ROOT);
-        for (Map.Entry<String, List<String>> entry : headerMap.entrySet()) {
-            if (entry.getKey().toLowerCase(Locale.ROOT).equals(targetLower)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
-    private TypeSafeException exhausted(RetryUtils.RetryFailed e) {
-        Throwable cause = e.getCause() != null ? e.getCause() : e;
-        int status = -1;
-        if (cause instanceof HttpClientResponseException responseException
-            && responseException.getResponse() != null) {
-            status = responseException.getResponse().getStatus().getCode();
-        }
-        return new TypeSafeException(
-            status,
-            "TypeSafe API request failed after " + e.getAttemptCount() + " attempt(s): " + cause.getMessage()
-                + ". Fix: check the API status and rate limits, then retry the task with a lower concurrency.",
-            cause
-        );
-    }
-
     private TypeSafeException mapStatusError(HttpClientResponseException e) {
         int status = e.getResponse() != null ? e.getResponse().getStatus().getCode() : -1;
         String detail = responseBodyExcerpt(e);
+        Integer maxAttempts = effectiveOptions().getRetry().getMaxAttempts();
+        String limit = maxAttempts == null ? "" : " (configured maximum: " + maxAttempts + " attempt(s))";
         return switch (status) {
-            case 401 -> new TypeSafeException(status,
+            case 401 -> new TypeSafeException(
+                status,
                 "TypeSafe API authentication failed (HTTP 401): missing or invalid API key. Fix: check the 'apiKey' property, e.g. \"{{ secret('TYPESAFE_API_KEY') }}\".",
-                e);
-            case 422 -> new TypeSafeException(status,
+                e
+            );
+            case 429, 529 -> new TypeSafeException(
+                status,
+                "TypeSafe API request failed (HTTP " + status + ")" + limit + ". Detail: " + detail
+                    + " Fix: check the API status and rate limits, then retry the task with a lower concurrency.",
+                e
+            );
+            case 422 -> new TypeSafeException(
+                status,
                 "TypeSafe API rejected the request (HTTP 422): the request body failed validation. Detail: " + detail
                     + " Fix: correct the offending field and retry.",
-                e);
-            default -> new TypeSafeException(status,
+                e
+            );
+            default -> new TypeSafeException(
+                status,
                 "TypeSafe API request failed (HTTP " + status + "). Detail: " + detail
                     + " Fix: retry the task; for repeated 4xx errors, correct the request first.",
-                e);
+                e
+            );
         };
     }
 
@@ -689,7 +497,8 @@ public abstract class AbstractTypeSafe extends Task {
      * Renders the shared properties. The {@code questions} map entries are rendered with their
      * nested {@link Question} fields.
      *
-     * <p>The {@code apiKey} may be omitted for custom endpoints that support unauthenticated requests;
+     * <p>
+     * The {@code apiKey} may be omitted for custom endpoints that support unauthenticated requests;
      * the default hosted endpoint requires an API key. Optional properties ({@code baseUrl}, {@code model})
      * fall back to their defaults when omitted. A descriptive {@link IllegalArgumentException} is thrown
      * when a required value is missing or an explicitly provided value renders to blank. Blank rendered
@@ -705,10 +514,12 @@ public abstract class AbstractTypeSafe extends Task {
             ? DEFAULT_BASE_URL
             : runContext.render(this.baseUrl).as(String.class)
                 .filter(value -> !value.isBlank())
-                .orElseThrow(() -> new IllegalArgumentException(
-                    "Invalid 'baseUrl': the TypeSafe base URL is empty. Fix: set 'baseUrl' to the API base URL "
-                        + "(e.g. \"https://api.typesafe.ai\") or remove it to use the default \"" + DEFAULT_BASE_URL + "\"."
-                ));
+                .orElseThrow(
+                    () -> new IllegalArgumentException(
+                        "Invalid 'baseUrl': the TypeSafe base URL is empty. Fix: set 'baseUrl' to the API base URL "
+                            + "(e.g. \"https://api.typesafe.ai\") or remove it to use the default \"" + DEFAULT_BASE_URL + "\"."
+                    )
+                );
 
         if (rApiKey == null && DEFAULT_BASE_URL.equalsIgnoreCase(normalizeBaseUrl(rBaseUrl))) {
             throw new IllegalArgumentException(
@@ -722,10 +533,12 @@ public abstract class AbstractTypeSafe extends Task {
             ? DEFAULT_MODEL
             : runContext.render(this.model).as(String.class)
                 .filter(value -> !value.isBlank())
-                .orElseThrow(() -> new IllegalArgumentException(
-                    "Invalid 'model': the model is empty. Fix: set 'model' to the model that handles the request "
-                        + "(e.g. `jev-latest`) or remove it to use the default \"" + DEFAULT_MODEL + "\"."
-                ));
+                .orElseThrow(
+                    () -> new IllegalArgumentException(
+                        "Invalid 'model': the model is empty. Fix: set 'model' to the model that handles the request "
+                            + "(e.g. `jev-latest`) or remove it to use the default \"" + DEFAULT_MODEL + "\"."
+                    )
+                );
         Map<String, Question> rQuestions = runContext.render(this.questions).asMap(String.class, Question.class);
         return new RenderedShared(rApiKey, rBaseUrl, rModel, rQuestions);
     }

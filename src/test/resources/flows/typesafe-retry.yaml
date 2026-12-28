@@ -1,0 +1,36 @@
+id: typesafe-retry
+namespace: io.kestra.tests
+
+inputs:
+  - id: baseUrl
+    type: STRING
+
+tasks:
+  - id: evaluate
+    type: io.kestra.plugin.typesafe.Evaluate
+    baseUrl: "{{ inputs.baseUrl }}"
+    state: single
+    options:
+      timeout:
+        connectTimeout: PT7S
+      retry:
+        type: constant
+        interval: PT0.02S
+        maxAttempts: 2
+    questions:
+      is_urgent:
+        type: NOUL
+        instructions: Is this urgent?
+  - id: batch
+    type: io.kestra.plugin.typesafe.EvaluateBatch
+    baseUrl: "{{ inputs.baseUrl }}"
+    from:
+      - first
+      - second
+    options:
+      timeout:
+        connectTimeout: PT7S
+    questions:
+      is_urgent:
+        type: NOUL
+        instructions: Is this urgent?
